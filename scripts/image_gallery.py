@@ -132,6 +132,59 @@ def tagged_characters(params: str) -> list[str]:
     return [n.strip() for n in _unquote(m.group(1)).split(" + ") if n.strip()]
 
 
+# a starting list; people change it in the gallery ("Blur NSFW" ▸ settings)
+NSFW_DEFAULT_TAGS = ["nsfw", "explicit", "rating explicit", "nude", "completely nude", "topless", "bottomless", "nipples", "pussy", "penis", "sex"]
+
+
+def nsfw_tag_list(text) -> list[str]:
+    """The NSFW tags someone typed (comma or line separated, like a prompt), cleaned the same way prompt tags are."""
+    pieces = text if isinstance(text, list) else re.split(r"[,\n]", str(text or ""))
+    seen, out = set(), []
+    for piece in pieces:
+        t = normalize_tag(str(piece))
+        t = re.sub(r"\*+", "*", t)
+        if t and t != "*" and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out[:500]
+
+
+class NsfwRule:
+    """Whole tags from the list, or * as "anything" (nude* also finds nude female). Positive prompt only."""
+
+    def __init__(self, tags: list[str], characters: bool, names: set[str] | frozenset = frozenset()):
+        self.exact = {t for t in tags if "*" not in t}
+        self.patterns = [(t, re.compile(".*".join(re.escape(p) for p in t.split("*")))) for t in tags if "*" in t]
+        self.characters = characters
+        self.names = names  # lower-case names of characters marked NSFW in the Character Gallery
+
+    @staticmethod
+    def pieces(tags: list[str]):
+        """The prompt's tags, plus the parts of [from:to:when] and [a|b] so a tag that only shows up later still counts."""
+        for t in tags:
+            yield t
+            if ":" in t or "|" in t:
+                for part in re.split(r"[:|]", t):
+                    part = part.strip()
+                    if part and part != t:
+                        yield part
+
+    def why(self, tags: list[str], chars: list[str]) -> list[str]:
+        """What makes an image NSFW (empty when it isn't): matching tags first, then characters."""
+        found = []
+        if self.exact or self.patterns:
+            for t in self.pieces(tags):
+                if t in found:
+                    continue
+                if t in self.exact or any(rx.fullmatch(t) for _, rx in self.patterns):
+                    found.append(t)
+                    if len(found) >= 6:
+                        break
+        if self.characters and self.names:
+            found += [n for n in chars if n.lower() in self.names]
+        return found
+
+
 class Characters:
     """The Character Gallery's characters, read (never written) to recognise them in older images' prompts."""
 
@@ -142,6 +195,7 @@ class Characters:
         self.key = None
         self.sigs: list[tuple[str, frozenset, frozenset]] = []  # (name, tags, loras)
         self.ids: dict[str, str] = {}  # lower-case name -> character id
+        self.nsfw: frozenset = frozenset()  # lower-case names of characters marked NSFW
         self.lock = threading.Lock()
 
     def refresh(self, force: bool = False) -> bool:
@@ -159,7 +213,7 @@ class Characters:
                 mtime = None
             if mtime == self.mtime:
                 return False
-            chars = []
+            chars, nsfw = [], set()
             if mtime is not None:
                 try:
                     data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -172,9 +226,12 @@ class Characters:
                     tags, loras = prompt_signature(c.get("positive", ""))
                     _, extra = prompt_signature((c.get("settings") or {}).get("loras", ""))
                     chars.append((str(c.get("id", "")), name, tags, loras | extra))
+                    if c.get("nsfw") is True:
+                        nsfw.add(name.lower())
             self.mtime = mtime
             self.ids = {name.lower(): cid for cid, name, _, _ in chars}
-            key = tuple((name, tags, loras) for _, name, tags, loras in chars)
+            self.nsfw = frozenset(nsfw)
+            key = (tuple((name, tags, loras) for _, name, tags, loras in chars), self.nsfw)
             if key == self.key:
                 return False
             self.key = key
@@ -354,6 +411,7 @@ class Gallery:
         self._results: OrderedDict = OrderedDict()  # recent searches, shared by the grid pages and the stats
         self.characters = Characters(characters_file if characters_file is not None else root.parent / "character_gallery" / "characters.json")
         self.characters.refresh(force=True)
+        self.nsfw_rule = self._nsfw_rule()
         for row in self.db.execute("SELECT * FROM images"):
             self._remember(self._row_to_record(row))
         self.status = {"running": False, "phase": "", "done": 0, "total": 0, "added": 0, "removed": 0, "finished_at": None}
@@ -375,10 +433,47 @@ class Gallery:
                 cfg = json.loads(self.config_file.read_text(encoding="utf-8"))
                 cfg.setdefault("folders", [])
                 cfg.setdefault("asked_autodetect", False)
+                cfg["nsfw"] = self._clean_nsfw(cfg.get("nsfw"))
                 return cfg
             except ValueError:
                 log.error("Image Gallery: config.json could not be read, starting with no folders")
-        return {"folders": [], "asked_autodetect": False}
+        return {"folders": [], "asked_autodetect": False, "nsfw": self._clean_nsfw(None)}
+
+    @staticmethod
+    def _clean_nsfw(v) -> dict:
+        v = v if isinstance(v, dict) else {}
+        tags = nsfw_tag_list(v["tags"]) if "tags" in v else list(NSFW_DEFAULT_TAGS)
+        return {"tags": tags, "characters": v.get("characters", True) is not False}
+
+    def _nsfw_rule(self) -> NsfwRule:
+        n = self.config["nsfw"]
+        return NsfwRule(n["tags"], n["characters"], self.characters.nsfw)
+
+    def _assign_nsfw(self, r: dict):
+        r["nsfw"] = self.nsfw_rule.why(r["tags"], r["chars"])
+
+    def set_nsfw(self, body: dict) -> dict:
+        """Change the NSFW tag list or the link to the Character Gallery, and mark every image again."""
+        n = dict(self.config["nsfw"])
+        if "tags" in body:
+            n["tags"] = nsfw_tag_list(body["tags"])
+        if isinstance(body.get("characters"), bool):
+            n["characters"] = body["characters"]
+        with self.lock:
+            self.config["nsfw"] = n
+            self.save_config()
+            self.nsfw_rule = self._nsfw_rule()
+            for r in self.records.values():
+                self._assign_nsfw(r)
+            self._changed()
+        return self.nsfw_info()
+
+    def nsfw_info(self) -> dict:
+        self.sync_characters()
+        with self.lock:
+            enabled = {f["id"] for f in self.config["folders"] if f.get("enabled", True)}
+            count = sum(1 for r in self.records.values() if r["nsfw"] and r["folder"] in enabled)
+            return {**self.config["nsfw"], "count": count, "characters_marked": len(self.characters.nsfw), "default_tags": NSFW_DEFAULT_TAGS}
 
     def save_config(self):
         tmp = self.config_file.with_suffix(".tmp")
@@ -408,6 +503,7 @@ class Gallery:
         r["negtext"] = " | ".join(prompt_tags(r["negative"]))
         r["orient"] = orientation(r)
         self._assign_characters(r)
+        self._assign_nsfw(r)
         self.records[r["id"]] = r
         self.by_path[r["path"]] = r["id"]
         for t in tags:
@@ -432,8 +528,10 @@ class Gallery:
         """Characters were added, renamed, changed or deleted in the Character Gallery: recognise them again."""
         if self.characters.refresh():
             with self.lock:
+                self.nsfw_rule = self._nsfw_rule()
                 for r in self.records.values():
                     self._assign_characters(r)
+                    self._assign_nsfw(r)
                 self._changed()
 
     def _unindex(self, r: dict):
@@ -820,7 +918,10 @@ class Gallery:
 
     @staticmethod
     def brief(r: dict) -> dict:
-        return {k: r[k] for k in ("id", "name", "w", "h", "date", "type", "folder", "fav", "mtime")}
+        d = {k: r[k] for k in ("id", "name", "w", "h", "date", "type", "folder", "fav", "mtime")}
+        if r["nsfw"]:
+            d["nsfw"] = True
+        return d
 
     def detail(self, r: dict) -> dict:
         d = {k: r[k] for k in ("id", "name", "path", "w", "h", "date", "type", "folder", "fav", "size", "prompt", "negative", "params", "model", "sampler", "seed", "loras", "has_meta", "mtime")}
@@ -830,6 +931,7 @@ class Gallery:
         d["settings"].pop("Character", None)
         d["characters"] = [{"name": n, "id": self.characters.ids.get(n.lower())} for n in r["chars"]]
         d["characters_by"] = r["chars_by"]
+        d["nsfw"] = r["nsfw"]
         return d
 
     def stats(self, recs: list[dict]) -> dict:
@@ -1005,6 +1107,7 @@ def create_router(g: Gallery):
             "thumbs": g.thumb_progress(),
             "total": g.shown_total(),
             "asked_autodetect": g.config.get("asked_autodetect", False),
+            "nsfw": g.nsfw_info(),
             "data_dir": str(g.root),
         }
 
@@ -1086,6 +1189,14 @@ def create_router(g: Gallery):
             raise HTTPException(400, str(e)) from e
         g.request_scan()
         return f
+
+    @r.get("/nsfw")
+    def nsfw():
+        return g.nsfw_info()
+
+    @r.put("/nsfw")
+    def set_nsfw(body: dict = Body(...)):  # noqa: B008
+        return g.set_nsfw(body)
 
     @r.put("/folders/{fid}")
     def update_folder(fid: str, body: dict = Body(...)):  # noqa: B008

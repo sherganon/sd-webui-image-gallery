@@ -33,6 +33,12 @@ An extension for [Stable Diffusion WebUI Forge – Neo](https://github.com/Haomi
 - **Send to txt2img / img2img**, optionally with all settings through Forge's ↙️ button (also sets clip skip and can switch the checkpoint)
 - **Copy** prompt, negative or everything as infotext, and **Open folder** to show the file in Explorer
 
+**Blur NSFW**
+- One button blurs every image whose prompt has one of your NSFW tags (hover to peek, click **Show image** in the big view)
+- You choose the tags (whole tags, `*` for "anything", starter list included); the negative prompt is ignored
+- Images of characters marked NSFW in [Character Gallery](https://github.com/sherganon/sd-webui-character-gallery) can be blurred too
+- The big view says why an image counts as NSFW
+
 **Folders**
 - Finds your Forge output folders on first start, including other Forge / A1111 installs next to this one
 - Add any folder by path, rename, hide, include or skip subfolders
@@ -87,7 +93,7 @@ Press `/` anywhere in the tab to jump to the search box, and Esc to clear it.
 ```
 sd-webui-forge-neo/
 └── image_gallery/
-    ├── config.json    your folders
+    ├── config.json    your folders and NSFW tags
     ├── index.sqlite   what's in each image (tags, settings, favourites)
     └── thumbs/        small previews
 ```
@@ -104,7 +110,7 @@ This folder is separate from the extension, so updating or reinstalling keeps it
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). Current version: **1.2.0**
+See [CHANGELOG.md](CHANGELOG.md). Current version: **1.3.0**
 
 ## Feedback & bugs
 

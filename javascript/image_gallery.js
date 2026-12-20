@@ -37,6 +37,9 @@
         help: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>',
         plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
         open: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+        eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+        eyeoff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4M6.1 6.1A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4-.8"/></svg>',
+        gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
     };
 
     const S = {
@@ -61,6 +64,8 @@
         moreOpen: false,
         sendSettings: pref("ig.sendSettings", "1") === "1",
         switchModel: pref("ig.switchModel", "1") === "1",
+        blurNsfw: pref("ig.blurNsfw", "0") === "1",
+        nsfw: { tags: [], characters: true, count: 0, characters_marked: 0, default_tags: [] },
         folders: [],
         facets: { models: [], loras: [], samplers: [], characters: [] },
         total: 0,
@@ -336,6 +341,9 @@
             }, k)));
         el.statsBtn = h("button", { type: "button", class: "ig-btn" + (S.statsOpen ? " ig-on" : ""), onclick: toggleStats }, ic("chart"), "Stats");
         const foldersBtn = h("button", { type: "button", class: "ig-btn", onclick: openFolders }, ic("folder"), "Folders");
+        el.nsfwBtn = h("button", { type: "button", class: "ig-btn ig-split-main" + (S.blurNsfw ? " ig-on" : ""), "aria-pressed": String(S.blurNsfw), title: "Blur images whose prompt has one of your NSFW tags (hover to peek)", onclick: toggleBlurNsfw }, ic("eyeoff"), "Blur NSFW");
+        const nsfwGroup = h("div", { class: "ig-split" }, el.nsfwBtn,
+            h("button", { type: "button", class: "ig-btn ig-split-side", title: "NSFW tags: which images get blurred", "aria-label": "NSFW settings", onclick: openNsfw }, ic("gear")));
 
         el.more = h("div", { class: "ig-more", hidden: true });
         el.chips = h("div", { class: "ig-chips" });
@@ -350,7 +358,7 @@
         el.overlay = h("div", { class: "ig-overlay", hidden: true });
 
         root.append(
-            h("div", { class: "ig-toolbar" }, searchWrap, el.type, el.source, el.character, el.date, el.custom, el.favBtn, el.moreBtn, h("div", { class: "ig-spacer" }), el.sort, sizes, el.statsBtn, foldersBtn),
+            h("div", { class: "ig-toolbar" }, searchWrap, el.type, el.source, el.character, el.date, el.custom, el.favBtn, el.moreBtn, h("div", { class: "ig-spacer" }), el.sort, sizes, nsfwGroup, el.statsBtn, foldersBtn),
             el.more,
             h("div", { class: "ig-infobar" }, el.count, el.chips, h("div", { class: "ig-spacer" }), el.scan),
             h("div", { class: "ig-main" }, el.gridWrap, el.stats),
@@ -358,6 +366,7 @@
             el.toasts,
         );
         applySize();
+        root.classList.toggle("ig-blur-nsfw", S.blurNsfw);
         new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: "600px" }).observe(el.sentinel);
         document.addEventListener("click", (e) => {
             if (!searchWrap.contains(e.target)) { el.suggest.hidden = true; el.help.hidden = true; }
@@ -499,8 +508,9 @@
 
     function tile(it, index) {
         const img = h("img", { alt: "", loading: "lazy", draggable: "false", decoding: "async" });
-        const t = h("button", { type: "button", class: "ig-tile", "data-id": it.id, title: `${it.name}\n${it.date}`, onclick: () => openViewer(index) },
+        const t = h("button", { type: "button", class: "ig-tile" + (it.nsfw ? " ig-nsfw" : ""), "data-id": it.id, title: `${it.name}\n${it.date}`, onclick: () => openViewer(index) },
             img,
+            it.nsfw ? h("span", { class: "ig-nsfw-badge" }, "NSFW") : null,
             h("span", { class: "ig-badge", style: `--c:${TYPE_COLOR[it.type]}` }, it.type === "extras" ? "extras" : it.type),
             it.fav ? h("span", { class: "ig-tile-fav", icon: "star" }) : null,
         );
@@ -770,6 +780,100 @@
         }
     }
 
+    // ------------------------------------------------------------------ NSFW blur
+
+    function nsfwActive() {
+        return S.nsfw.tags.length > 0 || (S.nsfw.characters && S.nsfw.characters_marked > 0);
+    }
+
+    function toggleBlurNsfw() {
+        S.blurNsfw = !S.blurNsfw;
+        pref("ig.blurNsfw", "0", S.blurNsfw ? "1" : "0");
+        root.classList.toggle("ig-blur-nsfw", S.blurNsfw);
+        el.nsfwBtn.classList.toggle("ig-on", S.blurNsfw);
+        el.nsfwBtn.setAttribute("aria-pressed", String(S.blurNsfw));
+        if (viewer && S.items[viewer.index]) viewer.stage.classList.toggle("ig-veiled", !!(S.blurNsfw && S.items[viewer.index].nsfw));
+        if (S.blurNsfw && !nsfwActive()) {
+            toast("Add some NSFW tags first");
+            openNsfw();
+        } else if (S.blurNsfw) {
+            toast(S.nsfw.count ? `${fmt(S.nsfw.count)} NSFW ${S.nsfw.count === 1 ? "image" : "images"} blurred` : "No image matches your NSFW tags yet");
+        }
+    }
+
+    function openNsfw() {
+        const n = S.nsfw;
+        const area = h("textarea", { class: "ig-input ig-nsfw-tags", rows: 5, spellcheck: "false", "aria-label": "NSFW tags", placeholder: "nude, topless, nipples, …" });
+        area.value = n.tags.join(", ");
+        const status = h("div", { class: "ig-nsfw-status" });
+        const showStatus = (saving) => {
+            status.innerHTML = "";
+            if (saving) return status.append(h("span", { class: "ig-muted" }, "Saving…"));
+            const parts = [`${fmt(S.nsfw.count)} ${S.nsfw.count === 1 ? "image counts" : "images count"} as NSFW`];
+            status.append(h("strong", {}, parts[0]), h("span", { class: "ig-muted" }, S.blurNsfw ? " · blurred now" : " · turn on Blur NSFW to blur them"));
+        };
+        let timer = null, sent = area.value;
+        const save = async (body) => {
+            clearTimeout(timer);
+            timer = null;
+            if (!body) {
+                if (area.value === sent) return;
+                sent = area.value;
+                body = { tags: area.value };
+            }
+            showStatus(true);
+            try {
+                S.nsfw = await api("/nsfw", { method: "PUT", body });
+                if (document.activeElement !== area) area.value = S.nsfw.tags.join(", ");
+                sent = area.value;
+                showStatus(false);
+                refresh(true);
+            } catch (e) {
+                status.textContent = e.message;
+            }
+        };
+        area.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => save(), 700); });
+        area.addEventListener("change", () => save());
+        area.addEventListener("blur", () => { area.value = S.nsfw.tags.join(", "); sent = area.value; });
+        S.beforeClose = () => { if (timer) save(); };
+
+        const blurToggle = h("button", { type: "button", class: "ig-toggle" + (S.blurNsfw ? " ig-on" : ""), onclick: () => {
+            toggleBlurNsfw();
+            blurToggle.classList.toggle("ig-on", S.blurNsfw);
+            showStatus(false);
+        } }, h("span", { class: "ig-box", icon: "check" }), "Blur NSFW images");
+        const charToggle = h("button", { type: "button", class: "ig-toggle" + (n.characters ? " ig-on" : ""), onclick: async () => {
+            const v = !S.nsfw.characters;
+            charToggle.classList.toggle("ig-on", v);
+            await save({ characters: v });
+        } }, h("span", { class: "ig-box", icon: "check" }), "Also blur characters marked NSFW in the Characters tab");
+        const marked = S.nsfw.characters_marked;
+        const panel = h("div", { class: "ig-panel ig-nsfw-panel", role: "dialog", "aria-modal": "true", "aria-label": "Blur NSFW" },
+            h("div", { class: "ig-panel-head" }, h("div", { class: "ig-panel-title" }, "Blur NSFW"), h("div", { class: "ig-spacer" }), iconBtn("x", "Close (Esc)", closeOverlay)),
+            h("div", { class: "ig-panel-body" },
+                blurToggle,
+                h("div", { class: "ig-sec-title" }, "NSFW tags"),
+                area,
+                h("p", { class: "ig-muted ig-small" },
+                    "Comma separated, like a prompt. An image counts as NSFW when its positive prompt has one of these as a whole tag: ",
+                    h("code", {}, "nude"), " finds nude but not nude female. Add ", h("code", {}, "*"), " for \"anything\": ", h("code", {}, "nude*"),
+                    " also finds nude female. Weights, brackets and underscores don't matter. The negative prompt is ignored."),
+                h("div", { class: "ig-nsfw-row" },
+                    status,
+                    h("div", { class: "ig-spacer" }),
+                    h("button", { type: "button", class: "ig-btn ig-small", title: S.nsfw.default_tags.join(", "), onclick: () => { area.value = S.nsfw.default_tags.join(", "); save(); } }, "Starter list")),
+                h("div", { class: "ig-sec-title" }, "Characters"),
+                charToggle,
+                h("p", { class: "ig-muted ig-small" }, marked
+                    ? `${marked} ${marked === 1 ? "character is" : "characters are"} marked NSFW in the Characters tab. Their images count as NSFW too, also when the prompt has none of the tags above.`
+                    : "In the Characters tab, tick NSFW on a character (or right-click it) and its images count as NSFW here too."),
+            ),
+        );
+        showStatus(false);
+        showOverlay(panel, "ig-panel-wrap");
+        setTimeout(() => area.focus(), 0);
+    }
+
     function openFolders() {
         const list = h("div", { class: "ig-folder-list" });
         const found = h("div", { class: "ig-found" });
@@ -838,6 +942,7 @@
     }
 
     function closeOverlay() {
+        if (S.beforeClose) { const f = S.beforeClose; S.beforeClose = null; f(); }
         el.overlay.hidden = true;
         el.overlay.innerHTML = "";
         viewer = null;
@@ -847,8 +952,12 @@
     async function openViewer(index) {
         viewer = { index };
         const img = h("img", { class: "ig-v-img", alt: "", draggable: "false" });
-        const stage = h("div", { class: "ig-v-stage" }, img);
-        img.addEventListener("click", () => stage.classList.toggle("ig-zoom"));
+        const reveal = h("button", { type: "button", class: "ig-btn ig-v-reveal", onclick: (e) => { e.stopPropagation(); stage.classList.remove("ig-veiled"); } }, ic("eye"), "Show image");
+        const stage = h("div", { class: "ig-v-stage" }, img, reveal);
+        img.addEventListener("click", () => {
+            if (stage.classList.contains("ig-veiled")) stage.classList.remove("ig-veiled");
+            else stage.classList.toggle("ig-zoom");
+        });
         const counter = h("span", { class: "ig-v-counter" });
         const info = h("div", { class: "ig-v-info" });
         const box = h("div", { class: "ig-viewer", role: "dialog", "aria-modal": "true", "aria-label": "Image" },
@@ -882,6 +991,7 @@
         if (!it || !viewer) return;
         viewer.index = index;
         viewer.stage.classList.remove("ig-zoom");
+        viewer.stage.classList.toggle("ig-veiled", !!(S.blurNsfw && it.nsfw)); // every NSFW image starts blurred again
         viewer.img.src = `${API}/file/${it.id}?v=${Math.floor(it.mtime)}`;
         viewer.counter.textContent = `${fmt(index + 1)} / ${fmt(S.total)}`;
         let d;
@@ -915,6 +1025,10 @@
                 window.characterGallery || hasCharacterApi ? h("button", { type: "button", class: "ig-btn ig-small", title: "Start a new character card from this image, its prompts and settings", onclick: () => makeCharacter(d) }, ic("user"), "Make a character") : null,
             ),
         );
+        if (d.nsfw && d.nsfw.length) {
+            box.append(h("div", { class: "ig-v-nsfw", title: "Change the list with the gear next to Blur NSFW" },
+                h("span", { icon: "eyeoff" }), h("span", {}, "Counts as NSFW: "), h("span", { class: "ig-v-nsfw-why" }, d.nsfw.join(", "))));
+        }
         if (!d.has_meta) {
             box.append(h("p", { class: "ig-muted ig-v-nometa" }, "This image has no prompt data. Upscaled images from Extras often don't."));
             return;
@@ -1113,6 +1227,7 @@
             S.status = st.status;
             S.thumbs = st.thumbs;
             S.all = st.total;
+            if (st.nsfw) S.nsfw = st.nsfw;
             renderSources();
             renderScan();
             if (S.renderFolderList) S.renderFolderList();

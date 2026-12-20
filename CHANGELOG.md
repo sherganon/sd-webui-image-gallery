@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — 2026-12-20
+
+### Added
+- **Blur NSFW** button in the toolbar: blurs images whose positive prompt has one of your NSFW tags. Hover for a moment to peek. In the big view the image stays blurred until **Show image**; each NSFW image starts blurred again. Remembered between visits
+- The gear next to it: your list of **NSFW tags** (whole tags, `*` for "anything", like a prompt, with a starter list), how many images count as NSFW, and **Also blur characters marked NSFW in the Characters tab** (needs Character Gallery 1.5.0)
+- The big view says why an image counts as NSFW
+- Changing the list or marking a character updates every image at once, no rescan needed
+
 ## 1.2.0 — 2026-12-20
 
 ### Added
