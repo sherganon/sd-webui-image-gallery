@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# Never commit personal data, even if it ends up in this folder by accident
+image_gallery/
+character_gallery/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+thumbs/
+characters.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
